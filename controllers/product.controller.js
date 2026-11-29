@@ -77,12 +77,15 @@ export const deleteProducts = async (req, res) => {
   try {
     const product = await Product.findByIdAndDelete(req.params.id);
     if (!product) {
-      return res.status(400).json({
+      return res.status(404).json({
         success: false,
-        message: "product not found",
+        message: "Product not found",
       });
     }
-    res.json({ success: false, message: "product removed" });
+    res.status(200).json({
+      success: true,
+      message: "Product removed",
+    });
   } catch (error) {
     return res.status(500).json({
       success: false,
