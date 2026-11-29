@@ -5,7 +5,7 @@ import User from "../models/user.js";
 export const addToCart = async (req, res) => {
   try {
     const { itemId, size } = req.body;
-    const userId = req.user;
+    const userId = req.user._id;
 
     // Validate required fields
     if (!userId || !itemId || !size) {
@@ -81,7 +81,7 @@ export const addToCart = async (req, res) => {
 export const updateCart = async (req, res) => {
   try {
     const { itemId, size, quantity } = req.body;
-    const userId = req.user;
+    const userId = req.user._id;
 
     // Validate required fields
     if (!userId || !itemId || !size || quantity === undefined) {
@@ -168,7 +168,7 @@ export const updateCart = async (req, res) => {
 // Get cart
 export const getCart = async (req, res) => {
   try {
-    const userId = req.user;
+    const userId = req.user._id;
 
     // Validate userId
     if (!userId) {
@@ -216,7 +216,7 @@ export const getCart = async (req, res) => {
 export const removeFromCart = async (req, res) => {
   try {
     const { itemId, size } = req.body;
-    const userId = req.user;
+    const userId = req.user._id;
 
     // Validate required fields
     if (!userId || !itemId || !size) {
@@ -277,7 +277,7 @@ export const removeFromCart = async (req, res) => {
     await User.findByIdAndUpdate(
       userId,
       { cartData },
-      { returnDocument: "after" }
+      { returnDocument: "after" },
     );
 
     return res.status(200).json({

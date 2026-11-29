@@ -4,7 +4,7 @@ const adminAuth = (req, res, next) => {
   try {
     const token = req.cookies.adminToken;
     if (!token) {
-      return res.json({
+      return res.status(401).json({
         success: false,
         message: "Not Authorized Login Again",
       });

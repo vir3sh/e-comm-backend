@@ -1,7 +1,7 @@
 import Razorpay from "razorpay";
 import orderModel from "../models/order.js";
 import User from "../models/user.js";
-
+import crypto from "node:crypto";
 const razorpayInstance = new Razorpay({
   key_id: process.env.RAZORPAY_KEY_ID,
   key_secret: process.env.RAZORPAY_KEY_SECRET,
@@ -34,11 +34,21 @@ export const placeOrder = async (req, res) => {
 };
 
 export const placeOrderRazorpay = async (req, res) => {
+  let newOrder;
+
   try {
     const { items, amount, address } = req.body;
     const userId = req.user._id.toString();
 
-    const orderData = {
+    if (!items?.length || !amount || !address) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid order details",
+      });
+    }
+
+    // Create internal MongoDB order
+    newOrder = await orderModel.create({
       userId,
       items,
       address,
@@ -46,49 +56,125 @@ export const placeOrderRazorpay = async (req, res) => {
       paymentMethod: "Razorpay",
       payment: false,
       date: Date.now(),
-    };
+    });
 
-    const newOrder = new orderModel(orderData);
-    await newOrder.save();
-
-    const options = {
+    // Create Razorpay order
+    const razorpayOrder = await razorpayInstance.orders.create({
       amount: Math.round(amount * 100),
       currency: "INR",
       receipt: newOrder._id.toString(),
-    };
+    });
 
-    const razorpayOrder = await razorpayInstance.orders.create(options);
+    // Connect Razorpay order with MongoDB order
+    newOrder.razorpayOrderId = razorpayOrder.id;
+    await newOrder.save();
 
-    return res.json({
+    return res.status(201).json({
       success: true,
       order: razorpayOrder,
     });
   } catch (error) {
-    console.log("Razorpay Error:", error);
+    // Remove internal order if Razorpay order creation fails
+    if (newOrder) {
+      await orderModel.findByIdAndDelete(newOrder._id);
+    }
 
     return res.status(500).json({
       success: false,
-      message: error.message,
+      message: "Unable to create payment order",
     });
   }
 };
 
 export const verifyRazorpay = async (req, res) => {
   try {
-    const { razorpay_order_id } = req.body;
+    const { razorpay_order_id, razorpay_payment_id, razorpay_signature } =
+      req.body;
+
     const userId = req.user._id.toString();
 
-    const orderInfo = await razorpayInstance.orders.fetch(razorpay_order_id);
-    if (orderInfo.status === "paid") {
-      await orderModel.findByIdAndUpdate(orderInfo.receipt, { payment: true });
-      await User.findByIdAndUpdate(userId, { cartData: {} });
-      res.json({ success: true, message: "Payment Successful" });
-    } else {
-      res.json({ success: false, message: "Payment Failed" });
+    if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
+      return res.status(400).json({
+        success: false,
+        message: "Payment details are required",
+      });
     }
+
+    // Find the order belonging to this customer
+    const order = await orderModel.findOne({
+      razorpayOrderId: razorpay_order_id,
+      userId,
+    });
+
+    if (!order) {
+      return res.status(404).json({
+        success: false,
+        message: "Order not found",
+      });
+    }
+
+    // Prevent duplicate payment verification
+    if (order.payment) {
+      return res.status(409).json({
+        success: false,
+        message: "Payment already verified",
+      });
+    }
+
+    // Generate expected Razorpay signature
+    const generatedSignature = crypto
+      .createHmac("sha256", process.env.RAZORPAY_KEY_SECRET)
+      .update(`${razorpay_order_id}|${razorpay_payment_id}`)
+      .digest("hex");
+
+    // Compare signatures safely
+    const expected = Buffer.from(generatedSignature, "hex");
+    const received = Buffer.from(razorpay_signature, "hex");
+
+    if (
+      expected.length !== received.length ||
+      !crypto.timingSafeEqual(expected, received)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid payment signature",
+      });
+    }
+
+    // Verify payment status directly with Razorpay
+    const paymentInfo =
+      await razorpayInstance.payments.fetch(razorpay_payment_id);
+
+    if (
+      paymentInfo.order_id !== razorpay_order_id ||
+      paymentInfo.status !== "captured"
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Payment not captured",
+      });
+    }
+
+    // Mark MongoDB order as paid
+    order.payment = true;
+    await order.save();
+
+    // Clear customer's cart
+    await User.findByIdAndUpdate(userId, {
+      cartData: {},
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: "Payment Successful",
+    });
   } catch (error) {
-    console.log(error);
-    res.json({ success: false, message: error.message });
+    console.error("Razorpay verification error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Payment verification failed",
+    });
   }
 };
 
@@ -142,19 +228,35 @@ export const orderStatus = async (req, res) => {
   try {
     const { orderId, status } = req.body;
 
-    const order = await orderModel.findByIdAndUpdate(orderId, { status });
-    // if (!order) {
-    //   console.log("error while uodateding status");
-    // }
+    if (!orderId || !status) {
+      return res.status(400).json({
+        success: false,
+        message: "Order ID and status are required",
+      });
+    }
 
-    res.json({
+    const updatedOrder = await orderModel.findByIdAndUpdate(
+      orderId,
+      { status },
+      { new: true, runValidators: true },
+    );
+
+    if (!updatedOrder) {
+      return res.status(404).json({
+        success: false,
+        message: "Order not found",
+      });
+    }
+
+    return res.status(200).json({
       success: true,
-      message: "Status Updated",
+      message: "Order status updated",
+      order: updatedOrder,
     });
   } catch (error) {
     return res.status(500).json({
       success: false,
-      message: "could not fetch order status",
+      message: "Failed to update order status",
     });
   }
 };
