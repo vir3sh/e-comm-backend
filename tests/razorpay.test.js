@@ -74,6 +74,10 @@ const payload = {
 
 beforeAll(async () => {
   process.env.SECRET_KEY = SECRET;
+
+  // Add this test-only key
+  process.env.RAZORPAY_KEY_ID = "test_razorpay_key";
+
   process.env.RAZORPAY_KEY_SECRET = RAZORPAY_SECRET;
 
   mongoServer = await MongoMemoryServer.create();

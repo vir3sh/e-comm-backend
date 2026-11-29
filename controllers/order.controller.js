@@ -2,10 +2,27 @@ import Razorpay from "razorpay";
 import orderModel from "../models/order.js";
 import User from "../models/user.js";
 import crypto from "node:crypto";
-const razorpayInstance = new Razorpay({
-  key_id: process.env.RAZORPAY_KEY_ID,
-  key_secret: process.env.RAZORPAY_KEY_SECRET,
-});
+let razorpayInstance;
+
+const getRazorpayInstance = () => {
+  if (razorpayInstance) {
+    return razorpayInstance;
+  }
+
+  const key_id = process.env.RAZORPAY_KEY_ID;
+  const key_secret = process.env.RAZORPAY_KEY_SECRET;
+
+  if (!key_id || !key_secret) {
+    throw new Error("Razorpay credentials are not configured");
+  }
+
+  razorpayInstance = new Razorpay({
+    key_id,
+    key_secret,
+  });
+
+  return razorpayInstance;
+};
 export const placeOrder = async (req, res) => {
   try {
     const { items, amount, address } = req.body;
@@ -58,13 +75,13 @@ export const placeOrderRazorpay = async (req, res) => {
       date: Date.now(),
     });
 
-    // Create Razorpay order
-    const razorpayOrder = await razorpayInstance.orders.create({
+    const razorpay = getRazorpayInstance();
+
+    const razorpayOrder = await razorpay.orders.create({
       amount: Math.round(amount * 100),
       currency: "INR",
       receipt: newOrder._id.toString(),
     });
-
     // Connect Razorpay order with MongoDB order
     newOrder.razorpayOrderId = razorpayOrder.id;
     await newOrder.save();
@@ -142,9 +159,9 @@ export const verifyRazorpay = async (req, res) => {
     }
 
     // Verify payment status directly with Razorpay
-    const paymentInfo =
-      await razorpayInstance.payments.fetch(razorpay_payment_id);
+    const razorpay = getRazorpayInstance();
 
+    const paymentInfo = await razorpay.payments.fetch(razorpay_payment_id);
     if (
       paymentInfo.order_id !== razorpay_order_id ||
       paymentInfo.status !== "captured"
